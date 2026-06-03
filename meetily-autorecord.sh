@@ -2,10 +2,13 @@
 # Meetily auto-record: watches for Zoom, Teams, Google Meet and starts/stops Meetily accordingly.
 
 POLL_INTERVAL=10       # seconds between checks
-GRACE_SECONDS=5       # seconds to wait after meeting ends before stopping
+GRACE_SECONDS=5        # seconds to wait after meeting ends before stopping
+LOG_MAX_LINES=2000     # rotate log when it exceeds this many lines
 
 in_meeting=false
 grace_countdown=0      # counts down from GRACE_SECONDS when meeting ends
+meeting_start_time=0   # epoch seconds when current meeting started
+heartbeat_counter=0    # counts polls; logs a heartbeat every 60s when idle
 
 log() {
     echo "$(date '+%Y-%m-%d %H:%M:%S') $*"
@@ -14,6 +17,20 @@ log() {
 notify() {
     osascript -e "display notification \"$1\" with title \"Meetily\""
     afplay "/System/Library/Sounds/${2:-Tink}.aiff" --volume 10 &
+}
+
+# Rotate log if it exceeds LOG_MAX_LINES — keeps the last half
+rotate_log_if_needed() {
+    local log_file="/Users/Gaurav_1/Library/Logs/meetily-autorecord.log"
+    local line_count
+    line_count=$(wc -l < "$log_file" 2>/dev/null || echo 0)
+    if [ "$line_count" -gt "$LOG_MAX_LINES" ]; then
+        local keep=$(( LOG_MAX_LINES / 2 ))
+        local tmp
+        tmp=$(mktemp /tmp/meetily-log-XXXXXX)
+        tail -n "$keep" "$log_file" > "$tmp" && mv "$tmp" "$log_file"
+        log "Log rotated (was ${line_count} lines, kept last ${keep})"
+    fi
 }
 
 # Run an osascript file with a hard timeout — kills the process if it doesn't finish in time
@@ -45,9 +62,9 @@ is_in_meeting() {
         fi
     fi
 
-    # Google Meet in Safari
+    # Google Meet in Safari — check URL AND tab title to skip pre-join screen
     if pgrep -x "Safari" > /dev/null 2>&1; then
-        local tmp url
+        local tmp result
         tmp=$(mktemp /tmp/meetily-XXXXXX)
         cat > "$tmp" <<'OSASCRIPT'
 tell application "Safari"
@@ -56,16 +73,21 @@ tell application "Safari"
             repeat with w in windows
                 set tabURL to URL of current tab of w
                 if tabURL contains "meet.google.com" then
-                    return tabURL
+                    set tabTitle to name of current tab of w
+                    -- Pre-join screen titles contain "Google Meet" but not a real meeting name
+                    -- In-call tabs show the meeting title or participant names
+                    if tabTitle does not contain "Google Meet" or tabTitle contains " - " then
+                        return tabURL
+                    end if
                 end if
             end repeat
         end try
     end if
 end tell
 OSASCRIPT
-        url=$(run_osascript 5 "$tmp")
+        result=$(run_osascript 5 "$tmp")
         rm -f "$tmp"
-        if [[ "$url" == *"meet.google.com"* ]]; then
+        if [[ "$result" == *"meet.google.com"* ]]; then
             return 0
         fi
     fi
@@ -73,7 +95,7 @@ OSASCRIPT
     # Google Meet in Chromium-based browsers and Firefox
     for app in "Google Chrome" "Arc" "Firefox"; do
         if pgrep -x "$app" > /dev/null 2>&1; then
-            local tmp url
+            local tmp result
             tmp=$(mktemp /tmp/meetily-XXXXXX)
             cat > "$tmp" <<OSASCRIPT
 tell application "$app"
@@ -82,7 +104,10 @@ tell application "$app"
             repeat with w in windows
                 repeat with t in tabs of w
                     if URL of t contains "meet.google.com" then
-                        return URL of t
+                        set tabTitle to title of t
+                        if tabTitle does not contain "Google Meet" or tabTitle contains " - " then
+                            return URL of t
+                        end if
                     end if
                 end repeat
             end repeat
@@ -90,9 +115,9 @@ tell application "$app"
     end if
 end tell
 OSASCRIPT
-            url=$(run_osascript 5 "$tmp")
+            result=$(run_osascript 5 "$tmp")
             rm -f "$tmp"
-            if [[ "$url" == *"meet.google.com"* ]]; then
+            if [[ "$result" == *"meet.google.com"* ]]; then
                 return 0
             fi
         fi
@@ -147,6 +172,7 @@ meetily_start() {
         log "Meetily already recording — skipping start"
     else
         meetily_click_menu_item "Start Recording"
+        meeting_start_time=$(date +%s)
         log "Recording started"
         notify "Recording started" "Tink"
         # Return focus to Safari so the Meet tab stays in front
@@ -157,7 +183,16 @@ meetily_start() {
 meetily_stop() {
     if meetily_is_recording; then
         meetily_click_menu_item "⏹ Stop Recording"
-        log "Recording stopped"
+        # Log meeting duration
+        if [ "$meeting_start_time" -gt 0 ]; then
+            local duration=$(( $(date +%s) - meeting_start_time ))
+            local mins=$(( duration / 60 ))
+            local secs=$(( duration % 60 ))
+            log "Recording stopped (duration: ${mins}m ${secs}s)"
+        else
+            log "Recording stopped"
+        fi
+        meeting_start_time=0
         notify "Recording stopped" "Pop"
     else
         log "Meetily not recording — skipping stop"
@@ -165,6 +200,7 @@ meetily_stop() {
 }
 
 log "Meetily auto-record daemon started (grace period: ${GRACE_SECONDS}s)"
+rotate_log_if_needed
 
 # Log current Meetily menu items on startup so menu renames are caught early
 if pgrep -x "meetily" > /dev/null 2>&1; then
@@ -180,6 +216,7 @@ fi
 while true; do
     if is_in_meeting; then
         grace_countdown=0
+        heartbeat_counter=0
         if ! $in_meeting; then
             in_meeting=true
             log "Meeting detected — starting Meetily"
@@ -187,6 +224,7 @@ while true; do
         fi
     else
         if $in_meeting; then
+            heartbeat_counter=0
             grace_countdown=$((grace_countdown + POLL_INTERVAL))
             log "No meeting detected — grace ${grace_countdown}/${GRACE_SECONDS}s"
             if [ "$grace_countdown" -ge "$GRACE_SECONDS" ]; then
@@ -194,6 +232,13 @@ while true; do
                 grace_countdown=0
                 log "Grace period elapsed — stopping Meetily"
                 meetily_stop
+            fi
+        else
+            # Idle — log a heartbeat every 20s so the watchdog knows we're alive
+            heartbeat_counter=$((heartbeat_counter + POLL_INTERVAL))
+            if [ "$heartbeat_counter" -ge 20 ]; then
+                heartbeat_counter=0
+                log "Heartbeat — idle"
             fi
         fi
     fi

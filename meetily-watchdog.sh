@@ -3,7 +3,7 @@
 
 LOG=/Users/Gaurav_1/Library/Logs/meetily-autorecord.log
 PLIST=~/Library/LaunchAgents/com.meetily.autorecord.plist
-MAX_STALE=60   # seconds before we consider the daemon frozen
+MAX_STALE=30   # seconds before we consider the daemon frozen
 
 log() {
     echo "$(date '+%Y-%m-%d %H:%M:%S') [watchdog] $*" >> /Users/Gaurav_1/Library/Logs/meetily-watchdog.log
