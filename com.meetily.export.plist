@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.meetily.export</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/bash</string>
+        <string>-c</string>
+        <string>python3 /Users/Gaurav_1/Library/Scripts/Meetily/meetily-export-transcript.py &amp; python3 /Users/Gaurav_1/Library/Scripts/Meetily/meetily-export-summary.py &amp; wait</string>
+    </array>
+
+    <key>RunAtLoad</key>
+    <true/>
+
+    <key>KeepAlive</key>
+    <true/>
+
+    <key>StandardOutPath</key>
+    <string>/Users/Gaurav_1/Library/Logs/meetily-export.log</string>
+
+    <key>StandardErrorPath</key>
+    <string>/Users/Gaurav_1/Library/Logs/meetily-export.log</string>
+
+    <key>ThrottleInterval</key>
+    <integer>10</integer>
+</dict>
+</plist>
