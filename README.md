@@ -12,12 +12,12 @@ Works with **Zoom**, **Google Meet** (Safari, Chrome, Arc, Firefox), and **Micro
 A background daemon polls every 10 seconds to check if you are in a meeting:
 
 - **Zoom** — detects the `CptHost` process, which only runs during an active Zoom call
-- **Google Meet** — checks the current tab URL in Safari, Chrome, Arc, and Firefox for `meet.google.com`
+- **Google Meet** — checks the current tab URL and title in Safari, Chrome, Arc, and Firefox; skips the pre-join "Ready to join?" screen and only starts once you're inside the call
 - **Microsoft Teams** — detects the Teams process and confirms an active call via audio device usage
 
-When a meeting is detected, Meetily starts recording automatically. When the meeting ends, recording stops after a short grace period (default: 5 seconds). Focus is returned to your browser immediately — Meetily never covers your meeting window.
+When a meeting is detected, Meetily starts recording automatically. When the meeting ends, recording stops after a short grace period (default: 5 seconds). Focus is returned to your browser immediately — Meetily never covers your meeting window. Meeting duration is logged when recording stops.
 
-A **watchdog** runs every 60 seconds to detect if the daemon has frozen and restarts it automatically, sending you a notification.
+A **watchdog** runs every 30 seconds to detect if the daemon has frozen and restarts it automatically, sending you a notification. The daemon logs a heartbeat every 20 seconds when idle so the watchdog can reliably tell the difference between a frozen and a healthy idle daemon.
 
 ### Auto Export
 Two Python watchers run in parallel and poll every 15 seconds for completed recordings:
@@ -41,6 +41,7 @@ Both files are saved to `~/Documents/Meetily Exports/<date>/`.
 | `com.meetily.autorecord.plist` | LaunchAgent for the auto-record daemon |
 | `com.meetily.watchdog.plist` | LaunchAgent for the watchdog |
 | `com.meetily.export.plist` | LaunchAgent for both export scripts |
+| `CHANGELOG.md` | Full version history |
 
 ---
 
